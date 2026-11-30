@@ -157,6 +157,8 @@
 #include <gp_Vec2d.hxx>
 
 #include <BRepTools_WireExplorer.hxx>
+#include <BRepExtrema_DistShapeShape.hxx>
+#include <BRepBuilderAPI_MakeVertex.hxx>
 #include <Geom2dAPI_PointsToBSpline.hxx>
 #include <GeomAPI_PointsToBSpline.hxx>
 #include <GProp_PrincipalProps.hxx>
@@ -1670,6 +1672,13 @@ static void bindMw6() {
     });
     // A solid's principal moments of inertia about its centroid ([I1, I2, I3]), from
     // GProp_GProps::PrincipalProperties: the body taker groups identical bodies by them.
+    // The distance from a point to a shape as BRepExtrema_DistShapeShape measures it (a trimmed
+    // face, not its underlying surface): the rollback's display-face matching.
+    function("mwPointShapeDistance", +[](const TopoDS_Shape& s, double x, double y, double z) {
+        BRepExtrema_DistShapeShape d(BRepBuilderAPI_MakeVertex(gp_Pnt(x, y, z)).Vertex(), s);
+        d.Perform();
+        return d.IsDone() ? d.Value() : -1.0;
+    });
     function("mwPrincipalMoments", +[](const GProp_GProps& g) {
         double a = 0, b = 0, c = 0;
         g.PrincipalProperties().Moments(a, b, c);
