@@ -157,6 +157,11 @@
 #include <gp_Vec2d.hxx>
 
 #include <BRepTools_WireExplorer.hxx>
+#include <IGESControl_Controller.hxx>
+#include <IGESControl_Writer.hxx>
+#include <cstdio>
+#include <fstream>
+#include <sstream>
 #include <BRepExtrema_DistShapeShape.hxx>
 #include <BRepBuilderAPI_MakeVertex.hxx>
 #include <Geom2dAPI_PointsToBSpline.hxx>
@@ -1678,6 +1683,21 @@ static void bindMw6() {
         BRepExtrema_DistShapeShape d(BRepBuilderAPI_MakeVertex(gp_Pnt(x, y, z)).Vertex(), s);
         d.Perform();
         return d.IsDone() ? d.Value() : -1.0;
+    });
+    // A shape as IGES, as MeshWeave's server writes it (convert_formats.write_shape): units MM,
+    // B-rep mode 1 (solids and shells as type-186 entities). The text, or "" when OCCT refuses.
+    function("mwExportIges", +[](const TopoDS_Shape& s) {
+        IGESControl_Controller::Init();
+        IGESControl_Writer w("MM", 1);
+        w.AddShape(s);
+        w.ComputeModel();
+        const char* path = "/tmp/export.igs";
+        if (!w.Write(path)) return std::string();
+        std::ifstream in(path, std::ios::binary);
+        std::stringstream ss;
+        ss << in.rdbuf();
+        std::remove(path);
+        return ss.str();
     });
     function("mwPrincipalMoments", +[](const GProp_GProps& g) {
         double a = 0, b = 0, c = 0;
