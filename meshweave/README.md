@@ -26,6 +26,10 @@ in-browser STEP/BREP reader). This branch is upstream
   (statics with a `_s` suffix, tuple out-parameters as arrays). Plus
   `mwStoreShape`/`mwGetShape` (a shape into / out of the kernel arena) and
   `mwWhat` (the class and message of an OCCT exception that reached JS).
+- `mwImprint`, `mwMidsurface` and `mwLastReport` in `mw_edit.cpp` (since
+  v5.6.0-mw.6) — the server's imprint (General Fuse, fuzzy, non-destructive,
+  shared faces, contacts, overlaps) and experimental flat-wall midsurface,
+  call for call, so a private part never leaves the device for them.
 - `.gitmodules` points at [Kansu-dot-io/OCCT](https://github.com/Kansu-dot-io/OCCT),
   a mirror of the OCCT commit upstream uses (`git ls-tree HEAD occt`): OCCT
   8.0.1 plus two upstream patches. MeshWeave does not modify OCCT.

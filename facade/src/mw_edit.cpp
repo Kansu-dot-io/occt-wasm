@@ -42,6 +42,7 @@
 #include <BRepAlgoAPI_Defeaturing.hxx>
 #include <BRepAlgoAPI_Fuse.hxx>
 #include <BRepAlgoAPI_Section.hxx>
+#include <BRepAlgoAPI_BuilderAlgo.hxx>
 #include <BRepAlgoAPI_Splitter.hxx>
 #include <BRepBndLib.hxx>
 #include <BRepBuilderAPI_Copy.hxx>
@@ -117,6 +118,7 @@
 #include <gp_Vec.hxx>
 
 #include <cmath>
+#include <algorithm>
 #include <limits>
 #include <map>
 #include <memory>
@@ -1462,6 +1464,202 @@ uint32_t mwPolygonFace(OcctKernel& k, std::vector<double> xyz) {
     });
 }
 
+
+// ===========================================================================
+// Imprint and midsurface (LOCAL_ONLY_L10_PLAN.md O2 in the MeshWeave repo):
+// the server's cad_jobs.imprint and cad_jobs.midsurface, call for call, so a
+// private part never leaves the device for them. Each op's numbers beyond the
+// face history (shared faces, contacts, overlaps; wall pairs, unpaired faces)
+// are read straight after it with mwLastReport().
+// ===========================================================================
+
+namespace {
+std::vector<double> gReport;
+
+double faceArea(const TopoDS_Shape& f) {
+    GProp_GProps g;
+    BRepGProp::SurfaceProperties(f, g);
+    return g.Mass();
+}
+} // namespace
+
+std::vector<double> mwLastReport() { return gReport; }
+
+/// General Fuse of the chosen bodies (all when `bodies` is empty), so every
+/// contact is one shared face; bodies not chosen pass through. Contact within
+/// fuzzyRel x the part's size counts as touching (the server: 1e-6).
+/// Report: [pieces, rest, sharedFaces, nContacts, (a, b, area)..., nOverlaps,
+///          (bodyA, bodyB, volume)...]; contact bodies index the RESULT's
+///          solids, overlap bodies the INPUT's (as the server reports them).
+EvolutionData mwImprint(OcctKernel& k, uint32_t id, std::vector<int> bodies, double fuzzyRel) {
+    return guarded("imprint", [&] {
+        gReport.clear();
+        const TopoDS_Shape& s = MwEdit::get(k, id);
+        std::vector<TopoDS_Shape> sol;
+        for (TopExp_Explorer ex(s, TopAbs_SOLID); ex.More(); ex.Next()) sol.push_back(ex.Current());
+        std::vector<int> pick = bodies;
+        if (pick.empty()) for (size_t i = 0; i < sol.size(); ++i) pick.push_back(static_cast<int>(i));
+        for (int i : pick)
+            if (i < 0 || i >= static_cast<int>(sol.size()))
+                throw std::runtime_error("imprint: the part has " + std::to_string(sol.size()) +
+                                         " bodies; 'bodies' names one that is not there");
+        if (pick.size() < 2) throw std::runtime_error("imprint: needs at least two bodies");
+        double L = bboxDiag(s);
+        ShapeList args;
+        for (int i : pick) args.Append(sol[i]);
+        BRepAlgoAPI_BuilderAlgo gf;
+        gf.SetArguments(args);
+        gf.SetRunParallel(false);
+        gf.SetFuzzyValue(L * fuzzyRel);
+        gf.SetNonDestructive(true);
+        gf.Build();
+        if (!gf.IsDone() || gf.HasErrors()) throw std::runtime_error("imprint: the General Fuse failed on these bodies");
+        TopoDS_Shape fused = gf.Shape();
+        ShapeMap smap;
+        TopExp::MapShapes(fused, TopAbs_SOLID, smap);
+        std::map<int, std::vector<int>> seen;  // fused solid index -> owners (into pick)
+        for (size_t bi = 0; bi < pick.size(); ++bi) {
+            const TopoDS_Shape& a = sol[pick[bi]];
+            const ShapeList& mods = gf.Modified(a);
+            if (mods.IsEmpty()) {
+                int j = smap.FindIndex(a);
+                if (j > 0) seen[j].push_back(static_cast<int>(bi));
+            } else {
+                for (const TopoDS_Shape& m : mods) {
+                    int j = smap.FindIndex(m);
+                    if (j > 0) seen[j].push_back(static_cast<int>(bi));
+                }
+            }
+        }
+        BRep_Builder b;
+        TopoDS_Compound out;
+        b.MakeCompound(out);
+        int pieces = 0;
+        std::vector<double> overlaps;
+        for (auto& [j, owners] : seen) {
+            const TopoDS_Shape& piece = smap.FindKey(j);
+            b.Add(out, piece);
+            ++pieces;
+            std::vector<int> u;
+            for (int o : owners) u.push_back(pick[o]);
+            std::sort(u.begin(), u.end());
+            u.erase(std::unique(u.begin(), u.end()), u.end());
+            if (u.size() > 1) {
+                GProp_GProps g;
+                BRepGProp::VolumeProperties(piece, g);
+                overlaps.insert(overlaps.end(), {double(u[0]), double(u[1]), g.Mass()});
+            }
+        }
+        int rest = 0;
+        for (size_t i = 0; i < sol.size(); ++i)
+            if (std::find(pick.begin(), pick.end(), static_cast<int>(i)) == pick.end()) { b.Add(out, sol[i]); ++rest; }
+        // Shared faces: a face with two solid ancestors.
+        AncestorMap anc;
+        TopExp::MapShapesAndAncestors(out, TopAbs_FACE, TopAbs_SOLID, anc);
+        ShapeMap sidx;
+        TopExp::MapShapes(out, TopAbs_SOLID, sidx);
+        std::map<std::pair<int, int>, double> contacts;
+        int shared = 0;
+        for (int i = 1; i <= anc.Extent(); ++i) {
+            std::vector<int> idx;
+            for (const TopoDS_Shape& so : anc.FindFromIndex(i)) idx.push_back(sidx.FindIndex(so) - 1);
+            std::sort(idx.begin(), idx.end());
+            idx.erase(std::unique(idx.begin(), idx.end()), idx.end());
+            if (idx.size() >= 2) {
+                ++shared;
+                contacts[{idx[0], idx[1]}] += faceArea(anc.FindKey(i));
+            }
+        }
+        gReport = {double(pieces), double(rest), double(shared), double(contacts.size())};
+        for (auto& [ab, a] : contacts) gReport.insert(gReport.end(), {double(ab.first), double(ab.second), a});
+        gReport.push_back(double(overlaps.size() / 3));
+        gReport.insert(gReport.end(), overlaps.begin(), overlaps.end());
+        TopoDS_Shape r = unwrap(out);
+        uint32_t rid = MwEdit::store(k, r);
+        return evolution(rid, {s}, r, gf.History());
+    });
+}
+
+/// EXPERIMENTAL, as on the server: pairs parallel planar faces that face each
+/// other across a wall thinner than tmaxRel x the part's size (the server: 0.2)
+/// and puts a face half-way between, trimmed to their common footprint; sews
+/// what it found. `faces` limits the faces considered (empty: all).
+/// Report: [nPairs, (faceA, faceB, thickness, area)..., nUnpaired, face...].
+/// Every input face is reported deleted: the result is all new faces.
+EvolutionData mwMidsurface(OcctKernel& k, uint32_t id, std::vector<int> faces, double tmaxRel) {
+    return guarded("midsurface", [&] {
+        gReport.clear();
+        const TopoDS_Shape& s = MwEdit::get(k, id);
+        ShapeMap fm = faceMap(s);
+        std::vector<bool> want(fm.Extent(), faces.empty());
+        for (int i : faces) {
+            if (i < 0 || i >= fm.Extent()) throw std::runtime_error("midsurface: no face " + std::to_string(i));
+            want[i] = true;
+        }
+        double L = bboxDiag(s);
+        double tmax = tmaxRel * L;
+        struct Pl { int i; TopoDS_Face f; gp_Pnt p; gp_Vec n; };
+        std::vector<Pl> planes;
+        for (int i = 0; i < fm.Extent(); ++i) {
+            if (!want[i]) continue;
+            TopoDS_Face f = TopoDS::Face(fm.FindKey(i + 1));
+            BRepAdaptor_Surface ad(f, false);
+            if (ad.GetType() != GeomAbs_Plane) continue;
+            gp_Dir n = ad.Plane().Axis().Direction();
+            if (f.Orientation() == TopAbs_REVERSED) n.Reverse();
+            planes.push_back({i, f, ad.Plane().Location(), gp_Vec(n)});
+        }
+        std::vector<bool> used(fm.Extent(), false);
+        std::vector<TopoDS_Shape> mids;
+        std::vector<double> pairs;
+        for (size_t a = 0; a < planes.size(); ++a) {
+            const Pl& A = planes[a];
+            if (used[A.i]) continue;
+            double bestT = 0;
+            int best = -1;
+            for (size_t c = 0; c < planes.size(); ++c) {
+                const Pl& B = planes[c];
+                if (B.i == A.i || used[B.i] || A.n.Dot(B.n) > -0.999) continue;
+                // Across a wall the outward normals point AWAY from each other:
+                // B lies behind A, at depth t along -nA.
+                double t = gp_Vec(B.p, A.p).Dot(A.n);
+                if (t <= 0 || t > tmax) continue;
+                if (best < 0 || t < bestT) { bestT = t; best = static_cast<int>(c); }
+            }
+            if (best < 0) continue;
+            const Pl& B = planes[best];
+            double t = bestT;
+            BRepPrimAPI_MakePrism prism(B.f, A.n * (t * 1.0001));
+            BRepAlgoAPI_Common com(prism.Shape(), A.f);
+            com.Build();
+            if (!com.IsDone()) continue;
+            TopoDS_Shape foot = com.Shape();
+            double fa = faceArea(foot);
+            if (fa <= 1e-9 * L * L) continue;
+            gp_Trsf tr;
+            tr.SetTranslation(A.n * (-t / 2));
+            mids.push_back(BRepBuilderAPI_Transform(foot, tr, true).Shape());
+            used[A.i] = used[B.i] = true;
+            pairs.insert(pairs.end(), {double(A.i), double(B.i), t, fa});
+        }
+        if (mids.empty())
+            throw std::runtime_error("midsurface: found no pair of parallel planar walls; only flat walls are supported so far");
+        BRepBuilderAPI_Sewing sew(L * 1e-4);
+        for (const TopoDS_Shape& m : mids) sew.Add(m);
+        sew.Perform();
+        TopoDS_Shape r = sew.SewedShape();
+        gReport = {double(pairs.size() / 4)};
+        gReport.insert(gReport.end(), pairs.begin(), pairs.end());
+        std::vector<double> unpaired;
+        for (int i = 0; i < fm.Extent(); ++i)
+            if (want[i] && !used[i]) unpaired.push_back(double(i));
+        gReport.push_back(double(unpaired.size()));
+        gReport.insert(gReport.end(), unpaired.begin(), unpaired.end());
+        uint32_t rid = MwEdit::store(k, r);
+        return evolution(rid, {s}, r, nullptr);
+    });
+}
+
 EMSCRIPTEN_BINDINGS(meshweave_edit) {
     using namespace emscripten;
     function("mwTopology", &mwTopology);
@@ -1492,4 +1690,7 @@ EMSCRIPTEN_BINDINGS(meshweave_edit) {
     function("mwExtrude", &mwExtrude);
     function("mwRevolve", &mwRevolve);
     function("mwPolygonFace", &mwPolygonFace);
+    function("mwImprint", &mwImprint);
+    function("mwMidsurface", &mwMidsurface);
+    function("mwLastReport", &mwLastReport);
 }
