@@ -30,6 +30,11 @@ in-browser STEP/BREP reader). This branch is upstream
   v5.6.0-mw.6) — the server's imprint (General Fuse, fuzzy, non-destructive,
   shared faces, contacts, overlaps) and experimental flat-wall midsurface,
   call for call, so a private part never leaves the device for them.
+- (since v5.6.0-mw.7) the same file adds what MeshWeave's device-side Parasolid/SLDPRT
+  writer and body taker use: `BRepTools_WireExplorer`, `GeomAPI_PointsToBSpline`,
+  `Geom2dAPI_PointsToBSpline`, `ShapeUpgrade_ShapeDivideClosed(Edges)`, `ShapeFix_Wireframe`,
+  `TopTools_IndexedDataMapOfShapeListOfShape` with `mwMapShapesAndAncestors`, and
+  `mwPrincipalMoments` (GProp_PrincipalProps). Plain OCCT, no format code.
 - `.gitmodules` points at [Kansu-dot-io/OCCT](https://github.com/Kansu-dot-io/OCCT),
   a mirror of the OCCT commit upstream uses (`git ls-tree HEAD occt`): OCCT
   8.0.1 plus two upstream patches. MeshWeave does not modify OCCT.
