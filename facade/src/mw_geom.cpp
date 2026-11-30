@@ -163,8 +163,8 @@
 #include <ShapeFix_Wireframe.hxx>
 #include <ShapeUpgrade_ShapeDivideClosed.hxx>
 #include <ShapeUpgrade_ShapeDivideClosedEdges.hxx>
-#include <TopTools_ListOfShape.hxx>
-#include <TopTools_IndexedDataMapOfShapeListOfShape.hxx>
+#include <NCollection_List.hxx>
+#include <NCollection_IndexedDataMap.hxx>
 
 #include <cstdint>
 #include <cstdlib>
@@ -186,6 +186,9 @@ using TColgp_HArray1OfPnt2d = NCollection_HArray1<gp_Pnt2d>;
 using TColStd_HArray1OfReal = NCollection_HArray1<double>;
 using TopTools_MapOfShape = NCollection_Map<TopoDS_Shape, TopTools_ShapeMapHasher>;
 using TopTools_IndexedMapOfShape = NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher>;
+using TopTools_ListOfShape = NCollection_List<TopoDS_Shape>;
+using TopTools_IndexedDataMapOfShapeListOfShape =
+    NCollection_IndexedDataMap<TopoDS_Shape, TopTools_ListOfShape, TopTools_ShapeMapHasher>;
 
 // opencascade::handle<T> as an embind smart pointer. The reference count lives
 // in the object (Standard_Transient), so sharing is intrusive: a handle of a
