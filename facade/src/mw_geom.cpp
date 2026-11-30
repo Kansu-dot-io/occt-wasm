@@ -149,6 +149,11 @@
 #include <gp_Dir2d.hxx>
 #include <gp_Elips.hxx>
 #include <gp_Lin2d.hxx>
+#include <gp_Lin.hxx>
+#include <gp_Cylinder.hxx>
+#include <gp_Cone.hxx>
+#include <gp_Sphere.hxx>
+#include <gp_Torus.hxx>
 #include <gp_Pln.hxx>
 #include <gp_Pnt.hxx>
 #include <gp_Pnt2d.hxx>
@@ -432,7 +437,8 @@ static void bindGp() {
         .function("Radius", &gp_Circ::Radius)
         .function("Location", +[](const gp_Circ& c) { return c.Location(); })
         .function("Position", +[](const gp_Circ& c) { return c.Position(); })
-        .function("Axis", +[](const gp_Circ& c) { return c.Axis(); });
+        .function("Axis", +[](const gp_Circ& c) { return c.Axis(); })
+        .function("XAxis", +[](const gp_Circ& c) { return c.XAxis(); });   // mw.6
 
     class_<gp_Elips>("gp_Elips")
         .function("MajorRadius", &gp_Elips::MajorRadius)
@@ -446,7 +452,35 @@ static void bindGp() {
         .function("Distance", +[](const gp_Pln& p, const gp_Pnt& q) { return p.Distance(q); })
         .function("Location", +[](const gp_Pln& p) { return p.Location(); })
         .function("Position", +[](const gp_Pln& p) { return p.Position(); })
-        .function("Axis", +[](const gp_Pln& p) { return p.Axis(); });
+        .function("Axis", +[](const gp_Pln& p) { return p.Axis(); })
+        .function("XAxis", +[](const gp_Pln& p) { return p.XAxis(); });   // mw.6
+
+    // mw.6: the elementary primitives an adaptor hands back (Line(), Cylinder() ...).
+    class_<gp_Lin>("gp_Lin")
+        .function("Location", +[](const gp_Lin& l) { return l.Location(); })
+        .function("Direction", +[](const gp_Lin& l) { return l.Direction(); })
+        .function("Position", +[](const gp_Lin& l) { return l.Position(); });
+    class_<gp_Cylinder>("gp_Cylinder")
+        .function("Location", +[](const gp_Cylinder& c) { return c.Location(); })
+        .function("Axis", +[](const gp_Cylinder& c) { return c.Axis(); })
+        .function("Radius", &gp_Cylinder::Radius)
+        .function("Position", +[](const gp_Cylinder& c) { return c.Position(); });
+    class_<gp_Cone>("gp_Cone")
+        .function("Location", +[](const gp_Cone& c) { return c.Location(); })
+        .function("Axis", +[](const gp_Cone& c) { return c.Axis(); })
+        .function("RefRadius", &gp_Cone::RefRadius)
+        .function("SemiAngle", &gp_Cone::SemiAngle)
+        .function("Position", +[](const gp_Cone& c) { return c.Position(); });
+    class_<gp_Sphere>("gp_Sphere")
+        .function("Location", +[](const gp_Sphere& c) { return c.Location(); })
+        .function("Radius", &gp_Sphere::Radius)
+        .function("Position", +[](const gp_Sphere& c) { return c.Position(); });
+    class_<gp_Torus>("gp_Torus")
+        .function("Location", +[](const gp_Torus& c) { return c.Location(); })
+        .function("Axis", +[](const gp_Torus& c) { return c.Axis(); })
+        .function("MajorRadius", &gp_Torus::MajorRadius)
+        .function("MinorRadius", &gp_Torus::MinorRadius)
+        .function("Position", +[](const gp_Torus& c) { return c.Position(); });
 
     class_<gp_Trsf>("gp_Trsf")
         .constructor<>()
@@ -658,6 +692,13 @@ static void bindGeom() {
             s.Segment(u0, u1, v0, v1);
         })
         .function("RemoveUKnot", &Geom_BSplineSurface::RemoveUKnot)
+        // mw.6: the writer's surface extension and segmenting
+        .function("SetPole", +[](Geom_BSplineSurface& s, int i, int j, const gp_Pnt& p) { s.SetPole(i, j, p); })
+        .function("SetWeight", +[](Geom_BSplineSurface& s, int i, int j, double w) { s.SetWeight(i, j, w); })
+        .function("InsertUKnot", +[](Geom_BSplineSurface& s, double u, int m, double tol, bool add) { s.InsertUKnot(u, m, tol, add); })
+        .function("InsertVKnot", +[](Geom_BSplineSurface& s, double v, int m, double tol, bool add) { s.InsertVKnot(v, m, tol, add); })
+        .function("SetUKnot", +[](Geom_BSplineSurface& s, int i, double k) { s.SetUKnot(i, k); })
+        .function("SetVKnot", +[](Geom_BSplineSurface& s, int i, double k) { s.SetVKnot(i, k); })
         .function("RemoveVKnot", &Geom_BSplineSurface::RemoveVKnot);
 
     class_<Geom_SweptSurface, base<Geom_Surface>>("Geom_SweptSurface")
@@ -961,7 +1002,11 @@ static void bindAlgo() {
         })
         .function("Trsf", +[](const BRepAdaptor_Curve& a) { return gp_Trsf(a.Trsf()); })
         .function("Is3DCurve", +[](const BRepAdaptor_Curve& a) { return a.Is3DCurve(); })
-        .function("Edge", +[](const BRepAdaptor_Curve& a) { return TopoDS_Edge(a.Edge()); });
+        .function("Edge", +[](const BRepAdaptor_Curve& a) { return TopoDS_Edge(a.Edge()); })
+        // mw.6: the elementary curve, located (BRepAdaptor applies the edge's location)
+        .function("Line", +[](const BRepAdaptor_Curve& a) { return a.Line(); })
+        .function("Circle", +[](const BRepAdaptor_Curve& a) { return a.Circle(); })
+        .function("BSpline", +[](const BRepAdaptor_Curve& a) { return a.BSpline(); });
     class_<BRepAdaptor_Surface>("BRepAdaptor_Surface")
         .constructor(+[](const TopoDS_Shape& f) { return new BRepAdaptor_Surface(TopoDS::Face(f)); }, allow_raw_pointers())
         .constructor(+[](const TopoDS_Shape& f, bool restriction) {
@@ -974,7 +1019,13 @@ static void bindAlgo() {
         .function("LastVParameter", +[](const BRepAdaptor_Surface& a) { return a.LastVParameter(); })
         .function("Value", +[](const BRepAdaptor_Surface& a, double u, double v) { return a.Value(u, v); })
         .function("IsUPeriodic", +[](const BRepAdaptor_Surface& a) { return a.IsUPeriodic(); })
-        .function("IsVPeriodic", +[](const BRepAdaptor_Surface& a) { return a.IsVPeriodic(); });
+        .function("IsVPeriodic", +[](const BRepAdaptor_Surface& a) { return a.IsVPeriodic(); })
+        // mw.6: the elementary surface, located
+        .function("Plane", +[](const BRepAdaptor_Surface& a) { return a.Plane(); })
+        .function("Cylinder", +[](const BRepAdaptor_Surface& a) { return a.Cylinder(); })
+        .function("Cone", +[](const BRepAdaptor_Surface& a) { return a.Cone(); })
+        .function("Sphere", +[](const BRepAdaptor_Surface& a) { return a.Sphere(); })
+        .function("Torus", +[](const BRepAdaptor_Surface& a) { return a.Torus(); });
 
     class_<GCPnts_AbscissaPoint>("GCPnts_AbscissaPoint")
         .class_function("Length_s", +[](const Adaptor3d_Curve& c) { return GCPnts_AbscissaPoint::Length(c); })
