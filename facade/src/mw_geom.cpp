@@ -156,6 +156,16 @@
 #include <gp_Vec.hxx>
 #include <gp_Vec2d.hxx>
 
+#include <BRepTools_WireExplorer.hxx>
+#include <Geom2dAPI_PointsToBSpline.hxx>
+#include <GeomAPI_PointsToBSpline.hxx>
+#include <GProp_PrincipalProps.hxx>
+#include <ShapeFix_Wireframe.hxx>
+#include <ShapeUpgrade_ShapeDivideClosed.hxx>
+#include <ShapeUpgrade_ShapeDivideClosedEdges.hxx>
+#include <TopTools_ListOfShape.hxx>
+#include <TopTools_IndexedDataMapOfShapeListOfShape.hxx>
+
 #include <cstdint>
 #include <cstdlib>
 #include <cxxabi.h>
@@ -1588,4 +1598,82 @@ EMSCRIPTEN_BINDINGS(meshweave_geom) {
     function("mwGetShape", &getShape);
     function("mwShapeKey", &shapeKey);
     function("mwTShapeKey", &keyOf);
+}
+
+// ── v5.6.0-mw.6 (MeshWeave L8a): what the device-side Parasolid/SLDPRT writer's B-rep walk and
+// the body taker's grouping use. Plain OCCT, the same conventions as above. ──────────────────
+static void bindMw6() {
+    class_<BRepTools_WireExplorer>("BRepTools_WireExplorer")
+        .constructor<>()
+        .constructor(+[](const TopoDS_Shape& w) { return new BRepTools_WireExplorer(TopoDS::Wire(w)); }, allow_raw_pointers())
+        .constructor(+[](const TopoDS_Shape& w, const TopoDS_Shape& f) {
+            return new BRepTools_WireExplorer(TopoDS::Wire(w), TopoDS::Face(f));
+        }, allow_raw_pointers())
+        .function("More", &BRepTools_WireExplorer::More)
+        .function("Next", &BRepTools_WireExplorer::Next)
+        .function("Current", +[](const BRepTools_WireExplorer& e) { return TopoDS_Shape(e.Current()); })
+        .function("Orientation", &BRepTools_WireExplorer::Orientation)
+        .function("CurrentVertex", +[](const BRepTools_WireExplorer& e) { return TopoDS_Shape(e.CurrentVertex()); });
+
+    // (points, params?, degMin, degMax, continuity, tol) as brep2parasolid calls them.
+    class_<GeomAPI_PointsToBSpline>("GeomAPI_PointsToBSpline")
+        .constructor<const TColgp_Array1OfPnt&, int, int, GeomAbs_Shape, double>()
+        .constructor<const TColgp_Array1OfPnt&, const TColStd_Array1OfReal&, int, int, GeomAbs_Shape, double>()
+        .function("IsDone", &GeomAPI_PointsToBSpline::IsDone)
+        .function("Curve", +[](const GeomAPI_PointsToBSpline& p) { return p.Curve(); });
+    class_<Geom2dAPI_PointsToBSpline>("Geom2dAPI_PointsToBSpline")
+        .constructor<const TColgp_Array1OfPnt2d&, int, int, GeomAbs_Shape, double>()
+        .constructor<const TColgp_Array1OfPnt2d&, const TColStd_Array1OfReal&, int, int, GeomAbs_Shape, double>()
+        .function("IsDone", &Geom2dAPI_PointsToBSpline::IsDone)
+        .function("Curve", +[](const Geom2dAPI_PointsToBSpline& p) { return p.Curve(); });
+
+    class_<ShapeUpgrade_ShapeDivideClosed>("ShapeUpgrade_ShapeDivideClosed")
+        .constructor<const TopoDS_Shape&>()
+        .function("Perform", +[](ShapeUpgrade_ShapeDivideClosed& d) { return d.Perform(); })
+        .function("Result", +[](const ShapeUpgrade_ShapeDivideClosed& d) { return d.Result(); });
+    class_<ShapeUpgrade_ShapeDivideClosedEdges>("ShapeUpgrade_ShapeDivideClosedEdges")
+        .constructor<const TopoDS_Shape&>()
+        .function("Perform", +[](ShapeUpgrade_ShapeDivideClosedEdges& d) { return d.Perform(); })
+        .function("Result", +[](const ShapeUpgrade_ShapeDivideClosedEdges& d) { return d.Result(); });
+
+    class_<ShapeFix_Wireframe, base<Standard_Transient>>("ShapeFix_Wireframe")
+        .smart_ptr<H(ShapeFix_Wireframe)>("Handle_ShapeFix_Wireframe")
+        .constructor(+[](const TopoDS_Shape& s) { return H(ShapeFix_Wireframe)(new ShapeFix_Wireframe(s)); })
+        .function("SetPrecision", +[](ShapeFix_Wireframe& w, double p) { w.SetPrecision(p); })
+        .function("SetModeDropSmallEdges", +[](ShapeFix_Wireframe& w, bool on) { w.ModeDropSmallEdges() = on; })
+        .function("FixSmallEdges", &ShapeFix_Wireframe::FixSmallEdges)
+        .function("FixWireGaps", &ShapeFix_Wireframe::FixWireGaps)
+        .function("Shape", +[](ShapeFix_Wireframe& w) { return w.Shape(); });
+
+    // Edge -> the faces it bounds (TopExp::MapShapesAndAncestors), with FindFromKey as an array.
+    class_<TopTools_IndexedDataMapOfShapeListOfShape>("TopTools_IndexedDataMapOfShapeListOfShape")
+        .constructor<>()
+        .function("Extent", +[](const TopTools_IndexedDataMapOfShapeListOfShape& m) { return m.Extent(); })
+        .function("Contains", +[](const TopTools_IndexedDataMapOfShapeListOfShape& m, const TopoDS_Shape& s) { return m.Contains(s); })
+        .function("FindKey", +[](const TopTools_IndexedDataMapOfShapeListOfShape& m, int i) { return TopoDS_Shape(m.FindKey(i)); })
+        .function("FindFromKey", +[](const TopTools_IndexedDataMapOfShapeListOfShape& m, const TopoDS_Shape& s) {
+            val a = val::array();
+            for (const TopoDS_Shape& x : m.FindFromKey(s)) a.call<void>("push", x);
+            return a;
+        })
+        .function("FindFromIndex", +[](const TopTools_IndexedDataMapOfShapeListOfShape& m, int i) {
+            val a = val::array();
+            for (const TopoDS_Shape& x : m.FindFromIndex(i)) a.call<void>("push", x);
+            return a;
+        });
+    function("mwMapShapesAndAncestors", +[](const TopoDS_Shape& s, TopAbs_ShapeEnum t, TopAbs_ShapeEnum a,
+                                            TopTools_IndexedDataMapOfShapeListOfShape& m) {
+        TopExp::MapShapesAndAncestors(s, t, a, m);
+    });
+    // A solid's principal moments of inertia about its centroid ([I1, I2, I3]), from
+    // GProp_GProps::PrincipalProperties: the body taker groups identical bodies by them.
+    function("mwPrincipalMoments", +[](const GProp_GProps& g) {
+        double a = 0, b = 0, c = 0;
+        g.PrincipalProperties().Moments(a, b, c);
+        return arrOf(a, b, c);
+    });
+}
+
+EMSCRIPTEN_BINDINGS(meshweave_geom_mw6) {
+    bindMw6();
 }
