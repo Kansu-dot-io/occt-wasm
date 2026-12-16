@@ -182,7 +182,6 @@
 #include <BRepClass_FaceClassifier.hxx>
 #include <BRepFilletAPI_MakeChamfer.hxx>
 #include <BRepFilletAPI_MakeFillet.hxx>
-#include <BRepOffsetAPI_MakeFilling.hxx>
 #include <BRepPrimAPI_MakePrism.hxx>
 #include <GC_MakeArcOfCircle.hxx>
 #include <GeomLProp_SLProps.hxx>
@@ -1872,20 +1871,12 @@ static void bindMw8() {
         .function("IsNormalDefined", +[](GeomLProp_SLProps& p) { return p.IsNormalDefined(); })
         .function("Normal", +[](GeomLProp_SLProps& p) { return gp_Dir(p.Normal()); });
 
-    // Filling a hole: the closed free-edge loops of a sewn shell, and a surface through a loop.
+    // The closed free-edge loops of a sewn shell (BRepOffsetAPI_MakeFilling, above, spans them).
     using FB = ShapeAnalysis_FreeBounds;
     class_<FB>("ShapeAnalysis_FreeBounds")
         .constructor<const TopoDS_Shape&, double, bool, bool>()
         .function("GetClosedWires", +[](const FB& b) { return TopoDS_Shape(b.GetClosedWires()); })
         .function("GetOpenWires", +[](const FB& b) { return TopoDS_Shape(b.GetOpenWires()); });
-    using FI = BRepOffsetAPI_MakeFilling;
-    class_<FI>("BRepOffsetAPI_MakeFilling")
-        .constructor<>()
-        .function("Add", +[](FI& f, const TopoDS_Shape& e, GeomAbs_Shape c) { return f.Add(TopoDS::Edge(e), c); })
-        .function("Build", +[](FI& f) { f.Build(); })
-        .function("IsDone", +[](const FI& f) { return f.IsDone(); })
-        .function("G0Error", +[](FI& f) { return f.G0Error(); })
-        .function("Shape", +[](FI& f) { return TopoDS_Shape(f.Shape()); });
 }
 
 EMSCRIPTEN_BINDINGS(meshweave_geom_mw8) {

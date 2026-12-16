@@ -20,6 +20,9 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="$(mkdir -p "${1:-$ROOT/meshweave/out}" && cd "${1:-$ROOT/meshweave/out}" && pwd)"
+# embind registers a class once: a name bound twice compiles, and then no kernel starts at all.
+DUP="$(grep -hoE 'class_<[^"]*\("[A-Za-z_0-9]+"' "$ROOT"/facade/src/*.cpp | grep -oE '"[^"]+"$' | sort | uniq -d)"
+[ -z "$DUP" ] || { echo "bound twice: $DUP" >&2; exit 1; }
 OCCT_REV="$(git -C "$ROOT" rev-parse --short=7 HEAD:occt)"
 
 if [[ "${FROM_SOURCE:-0}" == 1 ]]; then
