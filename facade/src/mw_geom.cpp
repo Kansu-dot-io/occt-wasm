@@ -180,12 +180,14 @@
 #include <BRepAlgoAPI_Defeaturing.hxx>
 #include <BRepAlgoAPI_Fuse.hxx>
 #include <BRepClass_FaceClassifier.hxx>
+#include <BRepGProp_Face.hxx>
 #include <BRepFilletAPI_MakeChamfer.hxx>
 #include <BRepFilletAPI_MakeFillet.hxx>
 #include <BRepPrimAPI_MakePrism.hxx>
 #include <GC_MakeArcOfCircle.hxx>
 #include <GeomLProp_SLProps.hxx>
 #include <IntTools_FClass2d.hxx>
+#include <Poly_PolygonOnTriangulation.hxx>
 #include <ShapeAnalysis_FreeBounds.hxx>
 #include <ShapeUpgrade_UnifySameDomain.hxx>
 #include <NCollection_List.hxx>
@@ -1881,4 +1883,34 @@ static void bindMw8() {
 
 EMSCRIPTEN_BINDINGS(meshweave_geom_mw8) {
     bindMw8();
+}
+
+// ── mw.9: a meshed face as a display list stores it ───────────────────────────
+// Outward normals from the surface itself, and which mesh segments lie on which edge.
+EMSCRIPTEN_BINDINGS(meshweave_geom_mw9) {
+    // [nx, ny, nz, ...] per node, from the surface at the node's UV (BRepGProp_Face honours the
+    // face's orientation; not normalised, (0,0,0) where the surface has none). [] without UV nodes.
+    function("mwFaceNodeNormals", +[](const TopoDS_Shape& face, const H(Poly_Triangulation) & tri) {
+        val a = val::array();
+        if (tri.IsNull() || !tri->HasUVNodes()) return a;
+        BRepGProp_Face gf(TopoDS::Face(face));
+        gp_Pnt p;
+        gp_Vec n;
+        for (int i = 1; i <= tri->NbNodes(); ++i) {
+            const gp_Pnt2d uv = tri->UVNode(i);
+            gf.Normal(uv.X(), uv.Y(), p, n);
+            a.call<void>("push", n.X());
+            a.call<void>("push", n.Y());
+            a.call<void>("push", n.Z());
+        }
+        return a;
+    });
+    // The triangulation's 1-based nodes along an edge, in order; [] when the edge has none on it.
+    function("mwEdgeNodes", +[](const TopoDS_Shape& edge, const H(Poly_Triangulation) & tri, const TopLoc_Location& loc) {
+        val a = val::array();
+        const H(Poly_PolygonOnTriangulation) poly = BRep_Tool::PolygonOnTriangulation(TopoDS::Edge(edge), tri, loc);
+        if (poly.IsNull()) return a;
+        for (int i = 1; i <= poly->NbNodes(); ++i) a.call<void>("push", poly->Node(i));
+        return a;
+    });
 }
