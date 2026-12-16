@@ -35,6 +35,9 @@ in-browser STEP/BREP reader). This branch is upstream
   `Geom2dAPI_PointsToBSpline`, `ShapeUpgrade_ShapeDivideClosed(Edges)`, `ShapeFix_Wireframe`,
   `TopTools_IndexedDataMapOfShapeListOfShape` with `mwMapShapesAndAncestors`, and
   `mwPrincipalMoments` (GProp_PrincipalProps). Plain OCCT, no format code.
+- (since v5.6.0-mw.8) and what recognising and replaying a feature tree calls: the booleans,
+  defeaturing, fillets (constant and by a law) and chamfers, prisms, same-domain unification,
+  the 2-D face classifiers, surface normals, free-edge loops and filling.
 - `.gitmodules` points at [Kansu-dot-io/OCCT](https://github.com/Kansu-dot-io/OCCT),
   a mirror of the OCCT commit upstream uses (`git ls-tree HEAD occt`): OCCT
   8.0.1 plus two upstream patches. MeshWeave does not modify OCCT.

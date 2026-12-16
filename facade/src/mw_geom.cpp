@@ -175,6 +175,20 @@
 #include <ShapeFix_Wireframe.hxx>
 #include <ShapeUpgrade_ShapeDivideClosed.hxx>
 #include <ShapeUpgrade_ShapeDivideClosedEdges.hxx>
+#include <BRepAlgoAPI_Common.hxx>
+#include <BRepAlgoAPI_Cut.hxx>
+#include <BRepAlgoAPI_Defeaturing.hxx>
+#include <BRepAlgoAPI_Fuse.hxx>
+#include <BRepClass_FaceClassifier.hxx>
+#include <BRepFilletAPI_MakeChamfer.hxx>
+#include <BRepFilletAPI_MakeFillet.hxx>
+#include <BRepOffsetAPI_MakeFilling.hxx>
+#include <BRepPrimAPI_MakePrism.hxx>
+#include <GC_MakeArcOfCircle.hxx>
+#include <GeomLProp_SLProps.hxx>
+#include <IntTools_FClass2d.hxx>
+#include <ShapeAnalysis_FreeBounds.hxx>
+#include <ShapeUpgrade_UnifySameDomain.hxx>
 #include <NCollection_List.hxx>
 #include <NCollection_IndexedDataMap.hxx>
 
@@ -1593,6 +1607,7 @@ static void bindBuild() {
         .function("SetPrecision", +[](ShapeFix_Face& x, double p) { x.SetPrecision(p); })
         .function("SetMaxTolerance", +[](ShapeFix_Face& x, double t) { x.SetMaxTolerance(t); })
         .function("Perform", +[](ShapeFix_Face& x) { return x.Perform(); })
+        .function("FixOrientation", +[](ShapeFix_Face& x) { return x.FixOrientation(); })
         .function("Face", +[](const ShapeFix_Face& x) { return x.Face(); })
         .function("Result", +[](const ShapeFix_Face& x) { return x.Result(); });
     class_<ShapeFix_Shape, base<Standard_Transient>>("ShapeFix_Shape")
@@ -1759,4 +1774,120 @@ static void bindMw6() {
 
 EMSCRIPTEN_BINDINGS(meshweave_geom_mw6) {
     bindMw6();
+}
+
+// ── mw.8: what recognising and replaying a feature tree calls ─────────────────
+// Booleans, defeaturing, fillets and chamfers, prisms, same-domain unification, the 2-D face
+// classifiers and surface normals, named and shaped like the OCCT classes they bind. embind
+// overloads by argument count only, so each count keeps one meaning.
+template <class Op> static void bindBoolean(const char* name) {
+    class_<Op>(name)
+        .template constructor<>()
+        .constructor(+[](const TopoDS_Shape& a, const TopoDS_Shape& b) { return new Op(a, b); }, allow_raw_pointers())
+        .function("SetArguments", +[](Op& o, const TopTools_ListOfShape& l) { o.SetArguments(l); })
+        .function("SetTools", +[](Op& o, const TopTools_ListOfShape& l) { o.SetTools(l); })
+        .function("SetFuzzyValue", +[](Op& o, double f) { o.SetFuzzyValue(f); })
+        .function("SetRunParallel", +[](Op& o, bool on) { o.SetRunParallel(on); })
+        .function("Build", +[](Op& o) { o.Build(); })
+        .function("IsDone", +[](const Op& o) { return o.IsDone(); })
+        .function("Shape", +[](Op& o) { return TopoDS_Shape(o.Shape()); });
+}
+
+static void bindMw8() {
+    class_<TopTools_ListOfShape>("TopTools_ListOfShape")
+        .constructor<>()
+        .function("Append", +[](TopTools_ListOfShape& l, const TopoDS_Shape& s) { l.Append(s); })
+        .function("Extent", +[](const TopTools_ListOfShape& l) { return static_cast<int>(l.Extent()); });
+    bindBoolean<BRepAlgoAPI_Common>("BRepAlgoAPI_Common");
+    bindBoolean<BRepAlgoAPI_Cut>("BRepAlgoAPI_Cut");
+    bindBoolean<BRepAlgoAPI_Fuse>("BRepAlgoAPI_Fuse");
+
+    using DF = BRepAlgoAPI_Defeaturing;
+    class_<DF>("BRepAlgoAPI_Defeaturing")
+        .constructor<>()
+        .function("SetShape", +[](DF& d, const TopoDS_Shape& s) { d.SetShape(s); })
+        .function("AddFacesToRemove", +[](DF& d, const TopTools_ListOfShape& l) { d.AddFacesToRemove(l); })
+        .function("SetRunParallel", +[](DF& d, bool on) { d.SetRunParallel(on); })
+        .function("Build", +[](DF& d) { d.Build(); })
+        .function("IsDone", +[](const DF& d) { return d.IsDone(); })
+        .function("Shape", +[](DF& d) { return TopoDS_Shape(d.Shape()); });
+
+    using US = ShapeUpgrade_UnifySameDomain;
+    class_<US>("ShapeUpgrade_UnifySameDomain")
+        .constructor<const TopoDS_Shape&, bool, bool, bool>()
+        .function("Build", &US::Build)
+        .function("Shape", +[](const US& u) { return TopoDS_Shape(u.Shape()); });
+
+    using DS = BRepExtrema_DistShapeShape;
+    class_<DS>("BRepExtrema_DistShapeShape")
+        .constructor(+[](const TopoDS_Shape& a, const TopoDS_Shape& b) { return new DS(a, b); }, allow_raw_pointers())
+        .function("IsDone", +[](const DS& d) { return d.IsDone(); })
+        .function("Value", +[](const DS& d) { return d.Value(); });
+
+    using FL = BRepFilletAPI_MakeFillet;
+    class_<FL>("BRepFilletAPI_MakeFillet")
+        .constructor(+[](const TopoDS_Shape& s) { return new FL(s); }, allow_raw_pointers())
+        .function("Add", +[](FL& f, const TopoDS_Shape& e) { f.Add(TopoDS::Edge(e)); })
+        .function("Add", +[](FL& f, double r, const TopoDS_Shape& e) { f.Add(r, TopoDS::Edge(e)); })
+        .function("Contour", +[](const FL& f, const TopoDS_Shape& e) { return f.Contour(TopoDS::Edge(e)); })
+        .function("NbEdges", +[](const FL& f, int i) { return f.NbEdges(i); })
+        .function("Edge", +[](const FL& f, int i, int j) { return TopoDS_Edge(f.Edge(i, j)); })
+        // (points (u, r) of the law, contour, edge within it)
+        .function("SetRadius", +[](FL& f, const TColgp_Array1OfPnt2d& uandr, int ic, int iinc) { f.SetRadius(uandr, ic, iinc); })
+        .function("Build", +[](FL& f) { f.Build(); })
+        .function("IsDone", +[](const FL& f) { return f.IsDone(); })
+        .function("Shape", +[](FL& f) { return TopoDS_Shape(f.Shape()); });
+
+    using CH = BRepFilletAPI_MakeChamfer;
+    class_<CH>("BRepFilletAPI_MakeChamfer")
+        .constructor(+[](const TopoDS_Shape& s) { return new CH(s); }, allow_raw_pointers())
+        .function("Add", +[](CH& c, double d, const TopoDS_Shape& e) { c.Add(d, TopoDS::Edge(e)); })
+        .function("Build", +[](CH& c) { c.Build(); })
+        .function("IsDone", +[](const CH& c) { return c.IsDone(); })
+        .function("Shape", +[](CH& c) { return TopoDS_Shape(c.Shape()); });
+
+    class_<BRepPrimAPI_MakePrism>("BRepPrimAPI_MakePrism")
+        .constructor(+[](const TopoDS_Shape& s, const gp_Vec& v) { return new BRepPrimAPI_MakePrism(s, v); }, allow_raw_pointers())
+        .function("Shape", +[](BRepPrimAPI_MakePrism& p) { return TopoDS_Shape(p.Shape()); });
+
+    class_<GC_MakeArcOfCircle>("GC_MakeArcOfCircle")
+        .constructor(+[](const gp_Pnt& a, const gp_Pnt& b, const gp_Pnt& c) { return new GC_MakeArcOfCircle(a, b, c); }, allow_raw_pointers())
+        .function("IsDone", +[](const GC_MakeArcOfCircle& m) { return m.IsDone(); })
+        .function("Value", +[](const GC_MakeArcOfCircle& m) { return H(Geom_Curve)(m.Value()); });
+
+    class_<BRepClass_FaceClassifier>("BRepClass_FaceClassifier")
+        .constructor(+[](const TopoDS_Shape& f, const gp_Pnt& p, double tol) {
+            return new BRepClass_FaceClassifier(TopoDS::Face(f), p, tol);
+        }, allow_raw_pointers())
+        .function("State", +[](const BRepClass_FaceClassifier& c) { return c.State(); });
+
+    class_<IntTools_FClass2d>("IntTools_FClass2d")
+        .constructor(+[](const TopoDS_Shape& f, double tol) { return new IntTools_FClass2d(TopoDS::Face(f), tol); }, allow_raw_pointers())
+        .function("Perform", +[](const IntTools_FClass2d& c, const gp_Pnt2d& p) { return c.Perform(p); });
+
+    class_<GeomLProp_SLProps>("GeomLProp_SLProps")
+        .constructor(+[](const H(Geom_Surface) & s, double u, double v, int n, double res) {
+            return new GeomLProp_SLProps(s, u, v, n, res);
+        }, allow_raw_pointers())
+        .function("IsNormalDefined", +[](GeomLProp_SLProps& p) { return p.IsNormalDefined(); })
+        .function("Normal", +[](GeomLProp_SLProps& p) { return gp_Dir(p.Normal()); });
+
+    // Filling a hole: the closed free-edge loops of a sewn shell, and a surface through a loop.
+    using FB = ShapeAnalysis_FreeBounds;
+    class_<FB>("ShapeAnalysis_FreeBounds")
+        .constructor<const TopoDS_Shape&, double, bool, bool>()
+        .function("GetClosedWires", +[](const FB& b) { return TopoDS_Shape(b.GetClosedWires()); })
+        .function("GetOpenWires", +[](const FB& b) { return TopoDS_Shape(b.GetOpenWires()); });
+    using FI = BRepOffsetAPI_MakeFilling;
+    class_<FI>("BRepOffsetAPI_MakeFilling")
+        .constructor<>()
+        .function("Add", +[](FI& f, const TopoDS_Shape& e, GeomAbs_Shape c) { return f.Add(TopoDS::Edge(e), c); })
+        .function("Build", +[](FI& f) { f.Build(); })
+        .function("IsDone", +[](const FI& f) { return f.IsDone(); })
+        .function("G0Error", +[](FI& f) { return f.G0Error(); })
+        .function("Shape", +[](FI& f) { return TopoDS_Shape(f.Shape()); });
+}
+
+EMSCRIPTEN_BINDINGS(meshweave_geom_mw8) {
+    bindMw8();
 }
